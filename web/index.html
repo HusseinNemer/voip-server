@@ -1,11 +1,4 @@
 <!DOCTYPE html>
-<!--
-  Lab 7 - WebRTC SIP phone (JsSIP)
-  Served by nginx from /var/www/html/index.html over HTTPS (443).
-  Talks SIP over Secure WebSocket (WSS) to Kamailio on port 7443.
-  Needs jssip.min.js in the same folder (it creates the global "JsSIP").
-  No STUN/TURN servers and no CDN: the lab is local only, RTPengine relays the media.
--->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -13,7 +6,6 @@
 <meta name="theme-color" content="#ffffff">
 <title>Browser phone</title>
 <style>
-  /* Plain, neutral look: white page, black text, grey lines. No colours. */
   :root {
     --bg: #ffffff;
     --text: #111111;
@@ -80,7 +72,6 @@
   .row { display: flex; gap: 8px; }
   .row .btn { flex: 1; }
 
-  /* video area */
   main .card { overflow: hidden; }
   .stage { position: relative; background: #000; aspect-ratio: 3 / 4; }
   @media (min-width: 640px) { .stage { aspect-ratio: 16 / 9; } }
@@ -104,7 +95,7 @@
     display: grid; place-items: center; border: 1px solid rgba(255,255,255,.5);
     font-size: 22px; font-weight: 600;
   }
-  .avatar::after {        /* one quiet ring while a call is ringing */
+  .avatar::after {
     content: ""; position: absolute; inset: -1px; border-radius: 50%;
     border: 1px solid rgba(255,255,255,.6); opacity: 0;
   }
@@ -118,7 +109,6 @@
            padding: 2px 8px; border-radius: 4px; opacity: 0; transition: opacity var(--med); }
   .stage[data-state="incall"] .badge { opacity: 1; }
 
-  /* call buttons: a plain row under the video */
   .controls { display: flex; justify-content: center; gap: 10px; padding: 12px; border-top: 1px solid var(--line); }
   .round-wrap { display: contents; }
   .round-wrap[hidden] { display: none; }
@@ -139,7 +129,6 @@
 
   .dial { padding: 0 12px 12px; }
 
-  /* delay meter: a plain list */
   .meter { display: grid; gap: 0; }
   .chip { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
   .chip:last-child { border-bottom: 0; }
@@ -280,7 +269,6 @@
 
 <script src="jssip.min.js"></script>
 <script>
-  // ---------- small helpers ----------
   const $ = (id) => document.getElementById(id);
   function log(text) {
     const line = new Date().toLocaleTimeString() + "  " + text;
@@ -288,7 +276,6 @@
     $("log").scrollTop = $("log").scrollHeight;
     console.log(line);
   }
-  // tone: "ok" | "warn" | "danger" | "" (grey)
   function setStatus(text, tone) {
     $("status").textContent = text;
     $("pill").dataset.tone = tone || "";
@@ -302,8 +289,6 @@
   }
   function userOf(uri) { const m = String(uri).match(/sip:([^@]+)/); return m ? m[1] : String(uri); }
 
-  // ---------- one place that changes how the call screen looks ----------
-  // state: idle | calling | incoming | incall
   function setCallState(state, title, sub) {
     $("stage").dataset.state = state;
     if (title !== undefined) $("ovTitle").textContent = title;
@@ -314,17 +299,14 @@
     $("wrapMute").hidden   = state !== "incall";
   }
 
-  // Show JsSIP's own SIP messages in the browser console (F12), useful for the report
   JsSIP.debug.enable("JsSIP:*");
 
-  let ua = null;          // the SIP "user agent" = our phone
-  let session = null;     // the current call
-  let localStream = null; // our microphone + camera
+  let ua = null;
+  let session = null;
+  let localStream = null;
 
-  // No STUN/TURN: local lab only. The browser offers its LAN address, RTPengine does the rest.
   const pcConfig = { iceServers: [] };
 
-  // What we ask from the camera. HD stays HD: we only ask the browser to wait less.
   const QUALITY = {
     fhd: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
     hd:  { width: { ideal: 1280 }, height: { ideal: 720 },  frameRate: { ideal: 30 } },
@@ -337,9 +319,6 @@
              video: QUALITY[$("optQuality").value] };
   }
 
-  // ---------- tones: ringtone (incoming) + ringback (outgoing), no sound file needed ----------
-  // Browsers block sound until the user has tapped the page once. So we create ONE audio
-  // engine on the first tap (Register, Call, anything) and keep it; later rings can then play.
   let audioCtx = null, ringTimer = null;
   function unlockAudio() {
     try {
@@ -350,7 +329,6 @@
   document.addEventListener("pointerdown", unlockAudio);
   document.addEventListener("keydown", unlockAudio);
 
-  // one tone: frequencies (Hz), start after `at` seconds, `len` seconds long
   function tone(freqs, at, len, vol) {
     const t = audioCtx.currentTime + at;
     const g = audioCtx.createGain();
@@ -365,8 +343,6 @@
     });
   }
 
-  // kind "incoming": phone ring "ring-ring" every 3 s + vibration
-  // kind "ringback": what the caller hears while the other phone rings (425 Hz, 1 s on / 4 s off)
   function startRing(kind) {
     stopRing();
     if (!audioCtx || audioCtx.state !== "running") {
@@ -391,7 +367,6 @@
     if (navigator.vibrate) navigator.vibrate(0);
   }
 
-  // ---------- 1. Register ----------
   $("btnRegister").onclick = () => {
     if (ua) { ua.stop(); }
     const socket = new JsSIP.WebSocketInterface($("wss").value);
@@ -409,15 +384,14 @@
     ua.on("registered",   () => {
       setStatus("Registered as " + userOf($("uri").value), "ok");
       $("avatar").textContent = userOf($("uri").value).slice(-2);
-      $("accountCard").open = false;            // fold the account card away once it works
+      $("accountCard").open = false;
       toast("Registered. You can call now.");
     });
     ua.on("unregistered", () => setStatus("Unregistered", ""));
     ua.on("registrationFailed", (e) => setStatus("Registration failed: " + e.cause, "danger"));
 
-    // A call starts (made by us or coming in)
     ua.on("newRTCSession", (e) => {
-      if (session) {                       // already busy: reject the second call
+      if (session) {
         e.session.terminate({ status_code: 486, reason_phrase: "Busy Here" });
         return;
       }
@@ -437,14 +411,11 @@
 
   $("btnUnregister").onclick = () => { if (ua) { ua.unregister(); } };
 
-  // When the page is closed or reloaded: hang up, unregister and close the WebSocket,
-  // so Kamailio does not keep an old registration that points to a dead connection.
   window.addEventListener("pagehide", () => {
     try { if (session) session.terminate(); } catch (e) {}
-    try { if (ua) ua.stop(); } catch (e) {}    // stop() also sends REGISTER with Expires: 0
+    try { if (ua) ua.stop(); } catch (e) {}
   });
 
-  // ---------- 2. Call ----------
   $("btnCall").onclick = async () => {
     if (!ua || !ua.isRegistered()) { toast("Register first"); $("accountCard").open = true; return; }
     localStream = await getMedia();
@@ -475,7 +446,6 @@
     toast(muted ? "Microphone muted" : "Microphone on");
   };
 
-  // Open microphone + camera and show ourselves in the small window
   async function getMedia() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia(mediaWanted());
@@ -495,7 +465,6 @@
     }
   }
 
-  // ---------- follow one call from start to end ----------
   function watchSession(s) {
     const attach = (pc) => {
       pc.addEventListener("track", (ev) => {
@@ -541,7 +510,6 @@
     setCallState("idle", "Ready", "Type a number and press Call");
   }
 
-  // ---------- call timer ----------
   let timerId = null;
   function startTimer() {
     const t0 = Date.now();
@@ -553,27 +521,18 @@
   }
   function stopTimer() { clearInterval(timerId); $("timer").textContent = "00:00"; }
 
-  // ---------- low delay (keeps HD) ----------
-  // The receiving browser keeps a "jitter buffer": it waits a bit before playing,
-  // so uneven packets still sound smooth. On a busy Wi-Fi this wait can grow a lot.
-  // Asking for 0 tells Chrome: keep the wait as small as possible. Picture quality is not touched.
   function lowDelayReceiver(r) {
     if (!r || !$("optLowDelay").checked) return;
-    try { if ("jitterBufferTarget" in r) r.jitterBufferTarget = 0; } catch (e) {}  // newer Chrome (ms)
-    try { r.playoutDelayHint = 0; } catch (e) {}                                     // older Chrome (s)
+    try { if ("jitterBufferTarget" in r) r.jitterBufferTarget = 0; } catch (e) {}
+    try { r.playoutDelayHint = 0; } catch (e) {}
   }
 
-  // ---------- bitrate cap (stops the delay from growing) ----------
-  // After a few seconds Chrome raises the video bitrate step by step. A slow phone or a busy
-  // Wi-Fi then cannot keep up: pictures queue, and the delay grows the longer the call runs.
-  // A fixed ceiling per quality level keeps the stream small enough to never build a queue.
-  // "maintain-resolution": if there is still not enough room, send fewer pictures, keep HD size.
   const MAX_KBPS = { fhd: 2500, hd: 1500, hd15: 900, sd: 600 };
   async function limitSenders(pc) {
     for (const s of pc.getSenders()) {
       if (!s.track || s.track.kind !== "video" || s._lab7done) continue;
       const p = s.getParameters();
-      if (!p.encodings || !p.encodings.length) continue;   // not ready yet, try again next second
+      if (!p.encodings || !p.encodings.length) continue;
       const kbps = MAX_KBPS[$("optQuality").value] || 1500;
       p.encodings[0].maxBitrate = kbps * 1000;
       p.degradationPreference = "maintain-resolution";
@@ -582,8 +541,6 @@
     }
   }
 
-  // ---------- delay meter ----------
-  // Every second read the browser's own numbers (same as chrome://webrtc-internals)
   let meterTimer = null;
   let prev = {};
   function chip(id, value, q) { const c = $(id); c.querySelector("b").textContent = value; c.dataset.q = q || ""; }
@@ -595,7 +552,7 @@
     prev = {};
     meterTimer = setInterval(async () => {
       if (pc.connectionState === "closed") return;
-      pc.getReceivers().forEach(lowDelayReceiver);   // also for tracks added later
+      pc.getReceivers().forEach(lowDelayReceiver);
       limitSenders(pc);
       const report = await pc.getStats();
       report.forEach((st) => {
@@ -614,7 +571,6 @@
             chip("mRes", (st.frameHeight ? st.frameHeight + "p" : "?") + " · " +
                          Math.round(st.framesPerSecond || 0) + " · " + (st.packetsLost || 0),
                  (st.framesPerSecond || 0) >= 20 ? "good" : (st.framesPerSecond || 0) >= 10 ? "mid" : "bad");
-            // how long this phone needs to decode one picture (above ~30 ms it cannot keep up with 30 fps)
             const dv = prev["dec" + st.id] || { t: 0, f: 0 };
             const df = (st.framesDecoded || 0) - dv.f;
             const dec = df > 0 ? ((st.totalDecodeTime || 0) - dv.t) / df * 1000 : 0;

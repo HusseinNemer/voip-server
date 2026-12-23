@@ -4,8 +4,6 @@ A phone system that makes audio and video calls straight from the browser. Kamai
 
 ![The browser phone calling another extension, with the delay meter on the right](assets/browser-phone.png)
 
-> A university lab project. The addresses and passwords in this repository are placeholders.
-
 ## What it does
 
 - Registers extensions from a web page, with nothing to install
@@ -53,7 +51,7 @@ After the last fix, a two-phone HD test call on the home network had a 26 ms ave
 
 ## How to run
 
-You need an Ubuntu 24.04 machine with Kamailio, RTPengine, MySQL and Nginx installed.
+This is a university lab project, so the addresses and passwords here are placeholders. You need an Ubuntu 24.04 machine with Kamailio, RTPengine, MySQL and Nginx installed.
 
 1. Replace `192.168.1.10` with your server address in `web/`, `config/` and `scripts/`, and `CHANGE_ME` with your own database password.
 2. Create a self-signed certificate at the paths shown in `config/tls.cfg`.
