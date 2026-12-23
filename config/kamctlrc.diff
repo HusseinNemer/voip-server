@@ -1,0 +1,14 @@
+--- kamctlrc.orig	2024-04-01 09:03:05.000000000 +0300
++++ kamctlrc	2026-12-20 14:15:04.301059102 +0200
+@@ -166,3 +166,11 @@
+ ## Extra start options - default is: not set
+ ## example: start Kamailio with 64MB shared memory: STARTOPTIONS="-m 64"
+ # STARTOPTIONS=
++SIP_DOMAIN=192.168.1.10
++DBENGINE=MYSQL
++DBHOST=localhost
++DBNAME=kamailio
++DBRWUSER="kamailio"
++DBRWPW="CHANGE_ME"
++DBROOTUSER="root"
++CHARSET="latin1"

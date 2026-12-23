@@ -1,0 +1,12 @@
+--- /etc/nginx/sites-available/default.orig	2023-12-01 00:32:47.000000000 +0200
++++ /etc/nginx/sites-available/default	2026-12-20 18:35:47.789515992 +0200
+@@ -21,6 +21,9 @@
+ server {
+ 	listen 80 default_server;
+ 	listen [::]:80 default_server;
++	listen 443 ssl default_server;
++	ssl_certificate     /etc/kamailio/kamailio-selfsigned.pem;
++	ssl_certificate_key /etc/kamailio/kamailio-selfsigned.key;
+ 
+ 	# SSL configuration
+ 	#

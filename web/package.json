@@ -1,0 +1,13 @@
+{
+  "name": "browser-phone",
+  "private": true,
+  "scripts": {
+    "build": "esbuild node_modules/jssip/lib-es5/JsSIP.js --bundle --minify --format=iife --global-name=JsSIP --outfile=jssip.min.js"
+  },
+  "dependencies": {
+    "jssip": "3.10.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

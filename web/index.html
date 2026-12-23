@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<!--
+  Lab 7 - WebRTC SIP phone (JsSIP)
+  Served by nginx from /var/www/html/index.html over HTTPS (443).
+  Talks SIP over Secure WebSocket (WSS) to Kamailio on port 7443.
+  Needs jssip.min.js in the same folder (it creates the global "JsSIP").
+  No STUN/TURN servers and no CDN: the lab is local only, RTPengine relays the media.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<title>Browser phone</title>
+<style>
+  /* Plain, neutral look: white page, black text, grey lines. No colours. */
+  :root {
+    --bg: #ffffff;
+    --text: #111111;
+    --muted: #666666;
+    --line: #dddddd;
+    --soft: #f5f5f5;
+    --dark: #111111;
+    --fast: 150ms;
+    --med: 220ms;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  }
+  .app { max-width: 1000px; margin: 0 auto; display: grid; gap: 16px; }
+  @media (min-width: 900px) {
+    .app { grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
+    header { grid-column: 1 / -1; }
+  }
+
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+           border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  h1 small { display: none; }
+  .pill { font-size: 14px; color: var(--muted); }
+  .dot { display: none; }
+
+  .side { display: grid; gap: 12px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  details.card > summary {
+    list-style: none; cursor: pointer; padding: 12px 14px; font-weight: 600;
+    display: flex; justify-content: space-between; align-items: center; min-height: 44px;
+  }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card > summary .chev { transition: transform var(--med); color: var(--muted); }
+  details[open] > summary .chev { transform: rotate(180deg); }
+  .card-body { padding: 0 14px 14px; display: grid; gap: 10px; }
+
+  label.field { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+  input[type=text], input[type=password], select {
+    width: 100%; min-height: 44px; padding: 8px 10px;
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 6px; font: inherit;
+  }
+  input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--dark); outline-offset: 2px;
+  }
+  .toggle { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; font-size: 15px; }
+  .toggle input { width: 18px; height: 18px; accent-color: var(--dark); }
+  .hint { font-size: 13px; color: var(--muted); margin: 0; }
+
+  .btn {
+    min-height: 44px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); font: inherit; cursor: pointer;
+    transition: background-color var(--fast); touch-action: manipulation;
+  }
+  .btn:hover { background: var(--soft); }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .btn-primary { background: var(--dark); color: #fff; border-color: var(--dark); }
+  .btn-primary:hover { background: #333; }
+  .row { display: flex; gap: 8px; }
+  .row .btn { flex: 1; }
+
+  /* video area */
+  main .card { overflow: hidden; }
+  .stage { position: relative; background: #000; aspect-ratio: 3 / 4; }
+  @media (min-width: 640px) { .stage { aspect-ratio: 16 / 9; } }
+  #remoteVideo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #localVideo {
+    position: absolute; right: 10px; top: 10px; width: 26%; max-width: 200px; aspect-ratio: 3/4;
+    object-fit: cover; border-radius: 6px; border: 1px solid rgba(255,255,255,.4); background: #222;
+    opacity: 0; transform: scaleX(-1); transition: opacity var(--med);
+  }
+  @media (min-width: 640px) { #localVideo { aspect-ratio: 16/9; } }
+  .stage.has-local #localVideo { opacity: 1; }
+
+  .overlay {
+    position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px;
+    text-align: center; padding: 24px; color: #fff; background: #000;
+    transition: opacity var(--med);
+  }
+  .stage[data-state="incall"] .overlay { opacity: 0; pointer-events: none; }
+  .avatar {
+    position: relative; width: 72px; height: 72px; border-radius: 50%;
+    display: grid; place-items: center; border: 1px solid rgba(255,255,255,.5);
+    font-size: 22px; font-weight: 600;
+  }
+  .avatar::after {        /* one quiet ring while a call is ringing */
+    content: ""; position: absolute; inset: -1px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.6); opacity: 0;
+  }
+  .stage[data-state="calling"] .avatar::after,
+  .stage[data-state="incoming"] .avatar::after { animation: wave 1.8s ease-out infinite; }
+  .overlay-title { font-size: 18px; font-weight: 600; margin: 4px 0 0; }
+  .overlay-sub { color: rgba(255,255,255,.65); margin: 0; font-size: 14px; }
+
+  .badges { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; pointer-events: none; }
+  .badge { color: #fff; font-size: 13px; font-variant-numeric: tabular-nums; background: rgba(0,0,0,.5);
+           padding: 2px 8px; border-radius: 4px; opacity: 0; transition: opacity var(--med); }
+  .stage[data-state="incall"] .badge { opacity: 1; }
+
+  /* call buttons: a plain row under the video */
+  .controls { display: flex; justify-content: center; gap: 10px; padding: 12px; border-top: 1px solid var(--line); }
+  .round-wrap { display: contents; }
+  .round-wrap[hidden] { display: none; }
+  .round {
+    min-height: 44px; min-width: 110px; padding: 8px 16px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    transition: background-color var(--fast); touch-action: manipulation;
+  }
+  .round:hover { background: var(--soft); }
+  .round svg { width: 18px; height: 18px; }
+  .round::after { content: attr(aria-label); }
+  .round-call, .round-answer { background: var(--dark); color: #fff; border-color: var(--dark); }
+  .round-call:hover, .round-answer:hover { background: #333; }
+  .round-hangup svg { transform: rotate(135deg); }
+  .round-mute[aria-pressed="true"] { background: var(--soft); font-weight: 600; }
+  .round-label { display: none; }
+
+  .dial { padding: 0 12px 12px; }
+
+  /* delay meter: a plain list */
+  .meter { display: grid; gap: 0; }
+  .chip { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .chip:last-child { border-bottom: 0; }
+  .chip span { color: var(--muted); }
+  .chip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .chip em { display: none; }
+
+  #log {
+    background: var(--soft); border-radius: 6px; height: 200px; overflow-y: auto; margin: 0;
+    font: 12px/1.5 ui-monospace, Consolas, monospace; padding: 8px; white-space: pre-wrap;
+  }
+
+  #toast {
+    position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); z-index: 100;
+    background: var(--dark); color: #fff; padding: 8px 14px; border-radius: 6px; font-size: 14px;
+    opacity: 0; transform: translateX(-50%); pointer-events: none; transition: opacity var(--med);
+    max-width: calc(100% - 32px);
+  }
+  #toast.show { opacity: 1; }
+
+  @keyframes wave { from { transform: scale(1); opacity: .7; } to { transform: scale(1.6); opacity: 0; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition-duration: 1ms !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header>
+    <h1>Browser phone <small>WebRTC · Kamailio · RTPengine</small></h1>
+    <span class="pill" id="pill" role="status" aria-live="polite"><span class="dot"></span><span id="status">Not connected</span></span>
+  </header>
+
+  <main>
+    <section class="card" aria-label="Call">
+      <div class="stage" id="stage" data-state="idle">
+        <video id="remoteVideo" autoplay playsinline></video>
+
+        <div class="overlay" aria-live="polite">
+          <div class="avatar" id="avatar" aria-hidden="true">?</div>
+          <p class="overlay-title" id="ovTitle">Ready</p>
+          <p class="overlay-sub" id="ovSub">Register, then type a number and press Call</p>
+        </div>
+
+        <div class="badges">
+          <span class="badge" id="timer">00:00</span>
+          <span class="badge" id="qualityBadge">HD</span>
+        </div>
+
+        <video id="localVideo" autoplay playsinline muted aria-label="My camera"></video>
+
+      </div>
+
+      <div class="controls">
+        <div class="round-wrap" id="wrapMute" hidden>
+          <button class="round round-mute" id="btnMute" aria-pressed="false" aria-label="Mute">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg>
+          </button>
+        </div>
+        <div class="round-wrap" id="wrapCall">
+          <button class="round round-call" id="btnCall" aria-label="Call">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>
+          </button>
+        </div>
+        <div class="round-wrap" id="wrapAnswer" hidden>
+          <button class="round round-answer" id="btnAnswer" aria-label="Answer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>
+          </button>
+        </div>
+        <div class="round-wrap" id="wrapHangup" hidden>
+          <button class="round round-hangup" id="btnHangup" aria-label="Hang up">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="dial">
+        <input type="text" id="target" value="sip:1001@192.168.1.10" aria-label="Number to call" inputmode="url" autocomplete="off">
+      </div>
+    </section>
+  </main>
+
+  <aside class="side">
+    <details class="card" id="accountCard" open>
+      <summary>Account <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="card-body">
+        <label class="field">SIP URI <input type="text" id="uri" value="sip:1000@192.168.1.10" autocomplete="username"></label>
+        <label class="field">Password <input type="password" id="password" value="" autocomplete="current-password"></label>
+        <label class="field">WebSocket server <input type="text" id="wss" value="wss://192.168.1.10:7443" inputmode="url"></label>
+        <div class="row">
+          <button class="btn btn-primary" id="btnRegister">Register</button>
+          <button class="btn" id="btnUnregister">Unregister</button>
+        </div>
+        <p class="hint">Phone 1001? Change the URI to sip:1001@… and call sip:1000@…</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary>Video &amp; delay <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="card-body">
+        <label class="field">Camera quality
+          <select id="optQuality">
+            <option value="fhd">Full HD 1920×1080, 30 fps</option>
+            <option value="hd" selected>HD 1280×720, 30 fps</option>
+            <option value="hd15">HD 1280×720, 15 fps (lighter for slow phones)</option>
+            <option value="sd">SD 640×480, 30 fps</option>
+          </select>
+        </label>
+        <label class="toggle"><input type="checkbox" id="optLowDelay" checked> Low delay (smallest play-out buffer)</label>
+        <label class="toggle"><input type="checkbox" id="optAudioOnly"> Audio only (no camera)</label>
+        <p class="hint">Applies to the next call.</p>
+      </div>
+    </details>
+
+    <section class="card" aria-label="Delay meter">
+      <div class="card-body" style="padding-top:16px">
+        <strong>Delay meter</strong>
+        <div class="meter">
+          <div class="chip" id="mRtt"><span>Network RTT</span><b>–</b><em>to the other side and back</em></div>
+          <div class="chip" id="mAudio"><span>Audio buffer</span><b>–</b><em>wait before playing</em></div>
+          <div class="chip" id="mVideo"><span>Video buffer</span><b>–</b><em>wait before showing</em></div>
+          <div class="chip" id="mRes"><span>Video in</span><b>–</b><em>size · fps · lost</em></div>
+          <div class="chip" id="mDecode"><span>Video decode</span><b>–</b><em>ms per picture · dropped</em></div>
+          <div class="chip" id="mSend"><span>Video out</span><b>–</b><em>kbit/s · what limits it</em></div>
+        </div>
+      </div>
+    </section>
+
+    <details class="card">
+      <summary>Log <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="card-body"><pre id="log"></pre></div>
+    </details>
+  </aside>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="jssip.min.js"></script>
+<script>
+  // ---------- small helpers ----------
+  const $ = (id) => document.getElementById(id);
+  function log(text) {
+    const line = new Date().toLocaleTimeString() + "  " + text;
+    $("log").textContent += line + "\n";
+    $("log").scrollTop = $("log").scrollHeight;
+    console.log(line);
+  }
+  // tone: "ok" | "warn" | "danger" | "" (grey)
+  function setStatus(text, tone) {
+    $("status").textContent = text;
+    $("pill").dataset.tone = tone || "";
+    log("STATUS: " + text);
+  }
+  let toastTimer = null;
+  function toast(text) {
+    const t = $("toast");
+    t.textContent = text; t.classList.add("show");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 3500);
+  }
+  function userOf(uri) { const m = String(uri).match(/sip:([^@]+)/); return m ? m[1] : String(uri); }
+
+  // ---------- one place that changes how the call screen looks ----------
+  // state: idle | calling | incoming | incall
+  function setCallState(state, title, sub) {
+    $("stage").dataset.state = state;
+    if (title !== undefined) $("ovTitle").textContent = title;
+    if (sub !== undefined) $("ovSub").textContent = sub;
+    $("wrapCall").hidden   = state !== "idle";
+    $("wrapAnswer").hidden = state !== "incoming";
+    $("wrapHangup").hidden = state === "idle";
+    $("wrapMute").hidden   = state !== "incall";
+  }
+
+  // Show JsSIP's own SIP messages in the browser console (F12), useful for the report
+  JsSIP.debug.enable("JsSIP:*");
+
+  let ua = null;          // the SIP "user agent" = our phone
+  let session = null;     // the current call
+  let localStream = null; // our microphone + camera
+
+  // No STUN/TURN: local lab only. The browser offers its LAN address, RTPengine does the rest.
+  const pcConfig = { iceServers: [] };
+
+  // What we ask from the camera. HD stays HD: we only ask the browser to wait less.
+  const QUALITY = {
+    fhd: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+    hd:  { width: { ideal: 1280 }, height: { ideal: 720 },  frameRate: { ideal: 30 } },
+    hd15:{ width: { ideal: 1280 }, height: { ideal: 720 },  frameRate: { ideal: 15, max: 15 } },
+    sd:  { width: { ideal: 640 },  height: { ideal: 480 },  frameRate: { ideal: 30 } }
+  };
+  function mediaWanted() {
+    if ($("optAudioOnly").checked) return { audio: true, video: false };
+    return { audio: { echoCancellation: true, noiseSuppression: true },
+             video: QUALITY[$("optQuality").value] };
+  }
+
+  // ---------- tones: ringtone (incoming) + ringback (outgoing), no sound file needed ----------
+  // Browsers block sound until the user has tapped the page once. So we create ONE audio
+  // engine on the first tap (Register, Call, anything) and keep it; later rings can then play.
+  let audioCtx = null, ringTimer = null;
+  function unlockAudio() {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    } catch (e) {}
+  }
+  document.addEventListener("pointerdown", unlockAudio);
+  document.addEventListener("keydown", unlockAudio);
+
+  // one tone: frequencies (Hz), start after `at` seconds, `len` seconds long
+  function tone(freqs, at, len, vol) {
+    const t = audioCtx.currentTime + at;
+    const g = audioCtx.createGain();
+    g.connect(audioCtx.destination);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.02);
+    g.gain.setValueAtTime(vol, t + len - 0.03);
+    g.gain.linearRampToValueAtTime(0, t + len);
+    freqs.forEach((f) => {
+      const o = audioCtx.createOscillator();
+      o.frequency.value = f; o.connect(g); o.start(t); o.stop(t + len);
+    });
+  }
+
+  // kind "incoming": phone ring "ring-ring" every 3 s + vibration
+  // kind "ringback": what the caller hears while the other phone rings (425 Hz, 1 s on / 4 s off)
+  function startRing(kind) {
+    stopRing();
+    if (!audioCtx || audioCtx.state !== "running") {
+      log("ringtone blocked: tap the page once (e.g. Register) so the browser allows sound");
+    }
+    const play = () => {
+      if (audioCtx && audioCtx.state === "running") {
+        if (kind === "incoming") {
+          tone([440, 480], 0, 0.4, 0.3);
+          tone([440, 480], 0.6, 0.4, 0.3);
+        } else {
+          tone([425], 0, 1.0, 0.12);
+        }
+      }
+      if (kind === "incoming" && navigator.vibrate) navigator.vibrate([400, 200, 400]);
+    };
+    play();
+    ringTimer = setInterval(play, kind === "incoming" ? 3000 : 5000);
+  }
+  function stopRing() {
+    clearInterval(ringTimer); ringTimer = null;
+    if (navigator.vibrate) navigator.vibrate(0);
+  }
+
+  // ---------- 1. Register ----------
+  $("btnRegister").onclick = () => {
+    if (ua) { ua.stop(); }
+    const socket = new JsSIP.WebSocketInterface($("wss").value);
+    ua = new JsSIP.UA({
+      sockets: [socket],
+      uri: $("uri").value,
+      password: $("password").value,
+      register: true,
+      session_timers: false
+    });
+
+    ua.on("connecting",   () => setStatus("Connecting…", "warn"));
+    ua.on("connected",    () => setStatus("Connected, registering…", "warn"));
+    ua.on("disconnected", () => setStatus("Disconnected (certificate accepted on :7443?)", "danger"));
+    ua.on("registered",   () => {
+      setStatus("Registered as " + userOf($("uri").value), "ok");
+      $("avatar").textContent = userOf($("uri").value).slice(-2);
+      $("accountCard").open = false;            // fold the account card away once it works
+      toast("Registered. You can call now.");
+    });
+    ua.on("unregistered", () => setStatus("Unregistered", ""));
+    ua.on("registrationFailed", (e) => setStatus("Registration failed: " + e.cause, "danger"));
+
+    // A call starts (made by us or coming in)
+    ua.on("newRTCSession", (e) => {
+      if (session) {                       // already busy: reject the second call
+        e.session.terminate({ status_code: 486, reason_phrase: "Busy Here" });
+        return;
+      }
+      session = e.session;
+      watchSession(session);
+      if (e.originator === "remote") {
+        const from = userOf(session.remote_identity.uri.toString());
+        log("INCOMING call from " + from);
+        $("avatar").textContent = from.slice(-2);
+        setCallState("incoming", "Incoming call", "from " + from);
+        startRing("incoming");
+      }
+    });
+
+    ua.start();
+  };
+
+  $("btnUnregister").onclick = () => { if (ua) { ua.unregister(); } };
+
+  // When the page is closed or reloaded: hang up, unregister and close the WebSocket,
+  // so Kamailio does not keep an old registration that points to a dead connection.
+  window.addEventListener("pagehide", () => {
+    try { if (session) session.terminate(); } catch (e) {}
+    try { if (ua) ua.stop(); } catch (e) {}    // stop() also sends REGISTER with Expires: 0
+  });
+
+  // ---------- 2. Call ----------
+  $("btnCall").onclick = async () => {
+    if (!ua || !ua.isRegistered()) { toast("Register first"); $("accountCard").open = true; return; }
+    localStream = await getMedia();
+    if (!localStream) return;
+    const to = $("target").value;
+    log("CALLING " + to);
+    $("avatar").textContent = userOf(to).slice(-2);
+    setCallState("calling", "Calling " + userOf(to) + "…", "waiting for an answer");
+    ua.call(to, { mediaStream: localStream, pcConfig: pcConfig });
+  };
+
+  $("btnAnswer").onclick = async () => {
+    if (!session) return;
+    stopRing();
+    localStream = await getMedia();
+    if (!localStream) return;
+    session.answer({ mediaStream: localStream, pcConfig: pcConfig });
+    setCallState("calling", "Connecting…", "");
+  };
+
+  $("btnHangup").onclick = () => { if (session) { session.terminate(); } };
+
+  $("btnMute").onclick = () => {
+    if (!localStream) return;
+    const muted = $("btnMute").getAttribute("aria-pressed") !== "true";
+    localStream.getAudioTracks().forEach((t) => { t.enabled = !muted; });
+    $("btnMute").setAttribute("aria-pressed", String(muted));
+    toast(muted ? "Microphone muted" : "Microphone on");
+  };
+
+  // Open microphone + camera and show ourselves in the small window
+  async function getMedia() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(mediaWanted());
+      $("localVideo").srcObject = stream;
+      $("stage").classList.toggle("has-local", stream.getVideoTracks().length > 0);
+      const v = stream.getVideoTracks()[0];
+      if (v) {
+        const s = v.getSettings();
+        $("qualityBadge").textContent = "Me " + (s.width || "?") + "×" + (s.height || "?");
+        log("camera opened at " + s.width + "x" + s.height + " " + Math.round(s.frameRate || 0) + " fps");
+      } else { $("qualityBadge").textContent = "Audio only"; }
+      return stream;
+    } catch (err) {
+      log("Microphone/camera FAILED: " + err.name + " (page must be https)");
+      toast("Camera/microphone blocked: " + err.name);
+      return null;
+    }
+  }
+
+  // ---------- follow one call from start to end ----------
+  function watchSession(s) {
+    const attach = (pc) => {
+      pc.addEventListener("track", (ev) => {
+        $("remoteVideo").srcObject = ev.streams[0];
+        lowDelayReceiver(ev.receiver);
+      });
+      pc.addEventListener("iceconnectionstatechange", () => log("ICE: " + pc.iceConnectionState));
+      startMeter(pc);
+    };
+    if (s.connection) { attach(s.connection); }
+    s.on("peerconnection", (e) => attach(e.peerconnection));
+
+    s.on("progress",  () => {
+      log("ringing (180)");
+      $("ovSub").textContent = "ringing…";
+      if (s.direction === "outgoing" && !ringTimer) startRing("ringback");
+    });
+    s.on("accepted",  () => log("call ACCEPTED (200 OK)"));
+    s.on("confirmed", () => {
+      log("call CONFIRMED (ACK), media should flow");
+      stopRing();
+      setCallState("incall");
+      startTimer();
+    });
+    s.on("ended",     (e) => endCall("Call ended: " + e.cause));
+    s.on("failed",    (e) => endCall("Call failed: " + e.cause));
+  }
+
+  function endCall(text) {
+    log(text);
+    toast(text);
+    stopRing();
+    stopTimer();
+    clearInterval(meterTimer);
+    resetMeter();
+    if (localStream) { localStream.getTracks().forEach((t) => t.stop()); }
+    localStream = null;
+    session = null;
+    $("localVideo").srcObject = null;
+    $("remoteVideo").srcObject = null;
+    $("stage").classList.remove("has-local");
+    $("btnMute").setAttribute("aria-pressed", "false");
+    setCallState("idle", "Ready", "Type a number and press Call");
+  }
+
+  // ---------- call timer ----------
+  let timerId = null;
+  function startTimer() {
+    const t0 = Date.now();
+    clearInterval(timerId);
+    timerId = setInterval(() => {
+      const s = Math.floor((Date.now() - t0) / 1000);
+      $("timer").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+    }, 500);
+  }
+  function stopTimer() { clearInterval(timerId); $("timer").textContent = "00:00"; }
+
+  // ---------- low delay (keeps HD) ----------
+  // The receiving browser keeps a "jitter buffer": it waits a bit before playing,
+  // so uneven packets still sound smooth. On a busy Wi-Fi this wait can grow a lot.
+  // Asking for 0 tells Chrome: keep the wait as small as possible. Picture quality is not touched.
+  function lowDelayReceiver(r) {
+    if (!r || !$("optLowDelay").checked) return;
+    try { if ("jitterBufferTarget" in r) r.jitterBufferTarget = 0; } catch (e) {}  // newer Chrome (ms)
+    try { r.playoutDelayHint = 0; } catch (e) {}                                     // older Chrome (s)
+  }
+
+  // ---------- bitrate cap (stops the delay from growing) ----------
+  // After a few seconds Chrome raises the video bitrate step by step. A slow phone or a busy
+  // Wi-Fi then cannot keep up: pictures queue, and the delay grows the longer the call runs.
+  // A fixed ceiling per quality level keeps the stream small enough to never build a queue.
+  // "maintain-resolution": if there is still not enough room, send fewer pictures, keep HD size.
+  const MAX_KBPS = { fhd: 2500, hd: 1500, hd15: 900, sd: 600 };
+  async function limitSenders(pc) {
+    for (const s of pc.getSenders()) {
+      if (!s.track || s.track.kind !== "video" || s._lab7done) continue;
+      const p = s.getParameters();
+      if (!p.encodings || !p.encodings.length) continue;   // not ready yet, try again next second
+      const kbps = MAX_KBPS[$("optQuality").value] || 1500;
+      p.encodings[0].maxBitrate = kbps * 1000;
+      p.degradationPreference = "maintain-resolution";
+      try { await s.setParameters(p); s._lab7done = true; log("video capped at " + kbps + " kbit/s, keep resolution"); }
+      catch (e) { s._lab7done = true; log("could not cap video: " + e.message); }
+    }
+  }
+
+  // ---------- delay meter ----------
+  // Every second read the browser's own numbers (same as chrome://webrtc-internals)
+  let meterTimer = null;
+  let prev = {};
+  function chip(id, value, q) { const c = $(id); c.querySelector("b").textContent = value; c.dataset.q = q || ""; }
+  function grade(ms, good, mid) { return ms <= good ? "good" : ms <= mid ? "mid" : "bad"; }
+  function resetMeter() { ["mRtt", "mAudio", "mVideo", "mRes", "mDecode", "mSend"].forEach((id) => chip(id, "–", "")); }
+
+  function startMeter(pc) {
+    clearInterval(meterTimer);
+    prev = {};
+    meterTimer = setInterval(async () => {
+      if (pc.connectionState === "closed") return;
+      pc.getReceivers().forEach(lowDelayReceiver);   // also for tracks added later
+      limitSenders(pc);
+      const report = await pc.getStats();
+      report.forEach((st) => {
+        if (st.type === "candidate-pair" && st.nominated && st.currentRoundTripTime !== undefined) {
+          const ms = st.currentRoundTripTime * 1000;
+          chip("mRtt", ms.toFixed(0) + " ms", grade(ms, 80, 200));
+        }
+        if (st.type === "inbound-rtp" && st.jitterBufferEmittedCount) {
+          const old = prev[st.id] || { d: 0, n: 0 };
+          const dn = st.jitterBufferEmittedCount - old.n;
+          const buf = dn > 0 ? (st.jitterBufferDelay - old.d) / dn * 1000 : 0;
+          prev[st.id] = { d: st.jitterBufferDelay, n: st.jitterBufferEmittedCount };
+          if (st.kind === "audio") chip("mAudio", buf.toFixed(0) + " ms", grade(buf, 80, 200));
+          if (st.kind === "video") {
+            chip("mVideo", buf.toFixed(0) + " ms", grade(buf, 100, 250));
+            chip("mRes", (st.frameHeight ? st.frameHeight + "p" : "?") + " · " +
+                         Math.round(st.framesPerSecond || 0) + " · " + (st.packetsLost || 0),
+                 (st.framesPerSecond || 0) >= 20 ? "good" : (st.framesPerSecond || 0) >= 10 ? "mid" : "bad");
+            // how long this phone needs to decode one picture (above ~30 ms it cannot keep up with 30 fps)
+            const dv = prev["dec" + st.id] || { t: 0, f: 0 };
+            const df = (st.framesDecoded || 0) - dv.f;
+            const dec = df > 0 ? ((st.totalDecodeTime || 0) - dv.t) / df * 1000 : 0;
+            prev["dec" + st.id] = { t: st.totalDecodeTime || 0, f: st.framesDecoded || 0 };
+            chip("mDecode", dec.toFixed(0) + " ms · " + (st.framesDropped || 0), grade(dec, 20, 33));
+          }
+        }
+        if (st.type === "outbound-rtp" && st.kind === "video") {
+          const ov = prev["out" + st.id] || { b: st.bytesSent, t: st.timestamp };
+          const sec = (st.timestamp - ov.t) / 1000;
+          const kbps = sec > 0 ? (st.bytesSent - ov.b) * 8 / sec / 1000 : 0;
+          prev["out" + st.id] = { b: st.bytesSent, t: st.timestamp };
+          chip("mSend", kbps.toFixed(0) + " · " + (st.qualityLimitationReason || "none"),
+               st.qualityLimitationReason && st.qualityLimitationReason !== "none" ? "mid" : "good");
+        }
+      });
+    }, 1000);
+  }
+
+  setCallState("idle");
+</script>
+</body>
+</html>

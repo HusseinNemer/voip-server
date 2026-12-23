@@ -1,0 +1,106 @@
+--- kamailio.cfg.orig	2024-04-01 09:03:05.000000000 +0300
++++ kamailio.cfg	2026-12-20 21:13:12.621218035 +0200
+@@ -1,4 +1,10 @@
+ #!KAMAILIO
++#!define WITH_MYSQL
++#!define WITH_AUTH
++#!define WITH_USRLOCDB
++#!define WITH_NAT
++#!define WITH_RTPENGINE
++#!define WITH_TLS
+ #
+ # Kamailio SIP Server v5.7 - default configuration script
+ #     - web: https://www.kamailio.org
+@@ -203,6 +209,12 @@
+  *      listen=[proto]:[localip]:[lport] advertise [publicip]:[pport]
+  * - it can be set many times to add more sockets to listen to */
+ # listen=udp:10.0.0.10:5060
++listen=udp:192.168.1.10:5060
++listen=tcp:192.168.1.10:5060
++listen=tcp:192.168.1.10:5066
++listen=tls:192.168.1.10:7443
++alias="192.168.1.10"
++tcp_accept_no_cl=yes
+ 
+ /* life time of TCP connection when there is no traffic
+  * - a bit higher than registration expires to cope with UA behind NAT */
+@@ -264,6 +276,8 @@
+ #!ifdef WITH_JSONRPC
+ loadmodule "xhttp.so"
+ #!endif
++loadmodule "xhttp.so"
++loadmodule "websocket.so"
+ loadmodule "jsonrpcs.so"
+ loadmodule "kex.so"
+ loadmodule "corex.so"
+@@ -418,6 +432,8 @@
+ #!ifdef WITH_USRLOCDB
+ modparam("usrloc", "db_url", DBURL)
+ modparam("usrloc", "db_mode", 2)
++modparam("usrloc", "handle_lost_tcp", 1)
++modparam("usrloc", "close_expired_tcp", 1)
+ #!endif
+ 
+ # ----- auth_db params -----
+@@ -488,6 +504,9 @@
+ modparam("tls", "config", "/etc/kamailio/tls.cfg")
+ #!endif
+ 
++# ----- websocket params -----
++modparam("websocket", "keepalive_mechanism", 1)
++
+ #!ifdef WITH_ANTIFLOOD
+ # ----- pike params -----
+ modparam("pike", "sampling_time_unit", 2)
+@@ -708,7 +727,7 @@
+ 		setbflag(FLB_NATSIPPING);
+ #!endif
+ 	}
+-	if (!save("location")) {
++	if (!save("location", "0x04")) {
+ 		sl_reply_error();
+ 	}
+ 	exit;
+@@ -840,7 +859,7 @@
+ # Caller NAT detection
+ route[NATDETECT] {
+ #!ifdef WITH_NAT
+-	if (nat_uac_test("19")) {
++	if (nat_uac_test("83")) {
+ 		if (is_method("REGISTER")) {
+ 			fix_nated_register();
+ 		} else {
+@@ -867,11 +886,8 @@
+ 	if (!(isflagset(FLT_NATS) || isbflagset(FLB_NATB))) return;
+ 
+ #!ifdef WITH_RTPENGINE
+-	if(nat_uac_test("8")) {
+-		rtpengine_manage("SIP-source-address replace-origin replace-session-connection");
+-	} else {
+-		rtpengine_manage("replace-origin replace-session-connection");
+-	}
++rtpengine_manage("replace-origin replace-session-connection ICE=force SDES-off transport-protocol=UDP/TLS/RTP/SAVPF rtcp-mux-require");
++
+ #!else
+ 	if(nat_uac_test("8")) {
+ 		rtpproxy_manage("co");
+@@ -1073,3 +1089,19 @@
+ #!endif
+ 	return;
+ }
++
++
++event_route[xhttp:request] {
++	set_reply_close();
++	set_reply_no_connect();
++	if ($Rp != 5066 && $Rp != 7443) {
++		xhttp_reply("403", "Forbidden", "", "");
++		exit;
++	}
++	if ($hdr(Upgrade) =~ "websocket" && $hdr(Connection) =~ "Upgrade" && $rm =~ "GET") {
++		if (ws_handle_handshake()) {
++			exit;
++		}
++	}
++	xhttp_reply("404", "Not Found", "", "");
++}
